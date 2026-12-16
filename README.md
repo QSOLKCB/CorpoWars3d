@@ -10,9 +10,31 @@ they follow routes, acquire visible targets, fire, reload and operate objectives
 Native HTML, CSS and JavaScript. Raw WebGL, procedural geometry, local synth
 audio and local saves. No engine, CDN, remote font, runtime packages or accounts.
 
-![CorpoWars3d first-person squad view](docs/images/fps.png)
+## Night Shift
 
-*Packaged WebGL 2 build in Chromium CI using a software GPU. [Tactical view](docs/images/tactical.png) · [Exact run evidence](docs/QA_NATIVE_CI.json).*
+Deploy in a staggered formation and follow the gold chevrons. The compass
+points to a visible turn when a building blocks the objective. The distance
+readout measures the straight line to the objective. Switch guidance off in
+**System** to navigate by landmarks.
+
+- **T / Rally** sends the selected AI agents to the current objective. In first
+  person you keep control of your pilot. On the tactical map you can send all
+  four, even while paused. Each order covers one destination. Issue another
+  when the objective changes, or press **H** to hold.
+- **Field supplies** appear as green crosses for medical patches and blue
+  crosses for EMP cells. Move any living agent over one to collect it for the
+  squad. Each of the eight contracts has one of each. Field patches are spent
+  before paid reserves. Unused field supplies expire on restart or extraction.
+- **Listen for contacts** to your left and right. The red arc indicates where
+  incoming damage came from. Crouching silences the footstep cue. Enemy
+  detection still follows the existing visibility rules.
+- **At extraction**, check the survivor count and bring everyone into the
+  outer teal ring. In Witness Protection the witness must be there too.
+
+The packaged browser check captures the new street view as `night-shift.png`
+in the GitHub Actions browser evidence. [Earlier FPS view](docs/images/fps.png)
+and [tactical view](docs/images/tactical.png) accompany the
+[original CI record](docs/QA_NATIVE_CI.json).
 
 ## Games in this repository
 
@@ -64,6 +86,7 @@ piloted. If the active agent falls, control transfers to the next survivor.
 | Tab / M | Live tactical map; all four agents run on AI |
 | Map click / right click visible enemy | Formation move / focus fire |
 | Tactical agent card / Shift-click | Select one recipient / adjust selection |
+| T | Rally selected AI agents at the current objective |
 | F / G / H | Follow active agent / move at aim / hold position |
 | V | Toggle autonomous squad fire discipline |
 | X / C / Z | EMP / selected squad medical patch / manual Panic burst |
@@ -232,15 +255,18 @@ detail parts, and the software renderer always uses that lower detail.
 - Static city geometry uploads once per operation. Buildings, windows, kerbs,
   street details and skyline share one instanced draw batch.
 - Skinned characters emit parts through a callback into the retained dynamic
-  batch; variant colours and codes are cached in bounded tables, so steady
-  frames allocate no per-actor arrays. Up close a character is 16–31 cuboids;
-  past 38 m it is 12–15 (the previous model used 16).
+  batch. Past 38 m the renderer drops detail including the rear transponder,
+  with a limit of 15 cuboids per standing character. The foreground model is
+  limited to 64 cuboids. Street geometry is tested against a 5,000-box budget.
+- WebGL samples mipmapped window panels, a street lightmap and surface grain.
+  Wet reflections are an approximation. The Canvas fallback keeps the guidance,
+  supply markers and loadout silhouettes with simpler materials.
 - Articulated agents and effects use a retained dynamic batch; the weapon uses
   a separate retained batch. Original signs share one generated texture atlas.
 - The primary path uses four draws per FPS frame, independent of instance count.
   WebGL 1 without instancing expands geometry into retained vertex buffers.
 - VANILLAJS' fixed clock runs gameplay at 60 Hz with bounded catch-up and
-  interpolated presentation. The original binary-heap routing workspace is kept.
+  interpolated actor presentation. The original binary-heap routing workspace is kept.
 - OPT invariant-driven rotation reuse avoids repeated trigonometry when cuboids
   have unchanged angles, preserving Float32 instance data; ordinary frames avoid
   allocating temporary concatenated squad/guard arrays.

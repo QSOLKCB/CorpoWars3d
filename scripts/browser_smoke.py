@@ -46,6 +46,9 @@ try:
         page.locator("#deploy").click()
         page.wait_for_function("window.corpowarsQA.game.time > .5")
         assert page.evaluate("window.corpowarsQA.game.controlled") == 0
+        assert page.locator("#direction").is_visible()
+        assert page.evaluate("corpowarsQA.game.supplies.length") == 2
+        page.screenshot(path=str(out / "night-shift.png"))
         page.keyboard.press("2")
         page.wait_for_function("window.corpowarsQA.game.controlled === 1")
         page.keyboard.press("Tab")
@@ -83,6 +86,9 @@ try:
         assert page.evaluate("window.corpowarsQA.game.agents[0].path.length") == 0
         page.keyboard.press("g")
         assert page.evaluate("window.corpowarsQA.game.agents[0].path.length > 0")
+        page.keyboard.press("t")
+        assert page.evaluate("corpowarsQA.game.agents[0].command === 'RALLY'")
+        assert page.evaluate("corpowarsQA.game.agents[0].path.at(-1).x === corpowarsQA.game.relay.x")
         shots_before_planning = page.evaluate("window.corpowarsQA.game.shots")
         yaw_before_planning = page.evaluate("window.corpowarsQA.game.agents[1].yaw")
         page.keyboard.down("w")
@@ -141,7 +147,7 @@ try:
         assert not errors, errors
         device_checks = run_device_checks(browser, f"http://127.0.0.1:{server.server_port}{PREFIX}?qa", out)
         result = {"passed": True, "renderer": telemetry, "page_errors": errors,
-                  "checks": ["native WebGL shaders", "repository subpath", "deploy", "agent switch", "tactical all-AI",
+                  "checks": ["native WebGL shaders", "repository subpath", "deploy", "street directions", "supply placement", "paused rally", "agent switch", "tactical all-AI",
                              "map movement", "hold and fire orders", "pause freeze", "paused tactical selection and orders",
                              "paused direct-input cancellation", "paused view transition", "manual fire and reload",
                              "overlapping mouse buttons", "static upload retention", "blur cancellation", "offline reload"] + device_checks}

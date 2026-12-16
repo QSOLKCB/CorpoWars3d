@@ -2,6 +2,7 @@
 // Low-detail compatibility path for devices without WebGL. Same simulation,
 // camera and hit tests; CPU projection with clipped, depth-sorted convex faces.
 // Intersecting translucent geometry and physical reflections are not supported.
+import {viewModel,ring,supplies,trailMarkers} from './field-view.js';
 import {perspective,view,multiply,transform,mix} from './math.js';
 import {SCALE,COLORS,eyeOf,activeAgent} from './fps.js';
 import {lineOfSight} from './simulation.js';
@@ -94,7 +95,7 @@ export class SoftwareRenderer {
     if(a.team==='agent')this.box(x,.025,z,.65,.025,.65,COLORS[a.id],.7);
     else if(a.team==='courier')this.box(x,.025,z,.65,.025,.65,SKINS.witness.accent,.7);
   }
-  render(g,{alpha=1,menu=false,time=0,quality='high',reduced=false}={}){
+  render(g,{alpha=1,trail=null,menu=false,time=0,quality='high',reduced=false}={}){
     const started=performance.now();
     const a=activeAgent(g),canvas=this.canvas,c=this.ctx,ratio=quality==='low'?.7:1;
     const width=Math.max(1,Math.round(canvas.clientWidth*ratio)),height=Math.max(1,Math.round(canvas.clientHeight*ratio));
@@ -102,7 +103,7 @@ export class SoftwareRenderer {
     this.stats.draws=0;this.stats.instances=0;
     let eye,yaw,pitch,fov;
     if(menu){eye=[48,31,88];yaw=-.35;pitch=-.42;fov=65;}
-    else {eye=eyeOf(a);eye[0]=mix(a.prevX,a.x,alpha)*SCALE;eye[2]=mix(a.prevY,a.y,alpha)*SCALE;yaw=a.yaw;pitch=a.pitch;fov=mix(83,43,g.ads);}
+    else {eye=eyeOf(a);yaw=a.yaw;pitch=a.pitch;fov=mix(83,43,g.ads);}
     this.eye=eye;this.lastVP=multiply(perspective(fov*Math.PI/180,width/height,.06,240),view(eye,yaw,pitch));
     const vp=this.lastVP;
     // One exact static-view cache: bounded capacity, complete camera key, and
@@ -121,21 +122,20 @@ export class SoftwareRenderer {
     for(const [i,key] of objectiveKeys(g).entries()){
       const p=g[key],col=p.done||key==='exit'?[.35,.8,.7]:key===current?[.95,.65,.28]:[.25,.29,.32];
       if(!menu&&!lineOfSight(g.world,a,p))continue;
-      this.box(p.x*SCALE,key==='exit'?.03:.6,p.y*SCALE,key==='exit'?3.4:.65,key==='exit'?.04:1.2,key==='exit'?3.4:.55,key==='exit'?col:[.17,.25,.27]);
+      if(key==='exit')ring(this,p.x*SCALE,p.y*SCALE,1.65,col);
+      else this.box(p.x*SCALE,.6,p.y*SCALE,.65,1.2,.55,[.17,.25,.27]);
+      if(key!==current)continue;
       this.box(p.x*SCALE,2.6+(reduced?0:Math.sin(time*2+i)*.1),p.y*SCALE,.18,.18,.18,col,1);
     }
+    const visible=p=>lineOfSight(g.world,a,p);
+    supplies(this,g,visible);
+    trailMarkers(this,trail,visible);
     this.paint();
     // Exact hits are already resolved in the simulation; tracers are cosmetic.
     for(const t of g.tracers){const p=this.project(t.origin),q=this.project(t.point);if(p&&q){c.strokeStyle='#f4bd69';c.lineWidth=2;c.beginPath();c.moveTo(p[0]*ratio,p[1]*ratio);c.lineTo(q[0]*ratio,q[1]*ratio);c.stroke();}}
     if(!menu&&!g.tactical){
       this.eye=[0,0,0];this.lastVP=perspective(65*Math.PI/180,width/height,.03,10);
-      const x=mix(.26,0,g.ads),r=a.reload>0?Math.sin((1-a.reload/a.reloadTime)*Math.PI):0,y=-.23-r*.3,z=-.49+g.recoil*.055;
-      const metal=[.12,.19,.22];
-      this.box(x,y,z,.12,.12,.49,metal);this.box(x,y-.07,z+.17,.11,.23,.13,metal);this.box(x,y-.11,z-.02,.075,.22,.11,metal);
-      this.box(x,y,z-.40,.045,.045,.42,metal);this.box(x,y+.09,z-.05,.075,.07,.19,metal);
-      this.box(x,y+.135,z-.12,.055,.016,.016,COLORS[a.id],1);this.box(x+.06,y,z,.01,.04,.15,COLORS[a.id],.8);
-      this.box(x+.035,y-.10,z+.2,.11,.10,.16,[.25,.30,.30]);this.box(x-.04,y-.09,z-.17,.10,.09,.14,[.25,.30,.30]);
-      if(g.recoil>.7&&!reduced)this.box(x,y,z-.64,.12,.12,.15,[1,.7,.3],1);
+      viewModel(this,a,g,reduced,width/height);
       this.paint();
     }
     this.lastVP=vp;this.stats.cpuMs=performance.now()-started;

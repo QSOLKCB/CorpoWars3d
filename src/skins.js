@@ -273,6 +273,21 @@ export function emitCharacter(emit, key, pose) {
   }
 
   if (low) return parts;
+  // Rear transponder and harness make squad colours visible when following.
+  if (key !== 'witness') {
+    const rear=s.gear.includes('pack')?.36:.26;
+    part(0,1.19,rear-.05,.34*f,.4,.106,s.metal);
+    part(0,1.22,rear+.01,.29*f,.21,.019,s.boots);
+    for(const side of SIDES){
+      part(side*.182*f,1.14,.176,.045,.49,.047,s.shirt);
+      part(side*.14,1.69,.015,.065,.132,.13,s.boots);
+      part(side*.14,1.68,.089,.046,.042,.025,s.accent,.8);
+      part(side*armX,1.31,.024,.15,.076,.16,s.metal);
+    }
+    part(0,1.27,rear+.025,.235*f,.038,.012,s.accent,1);
+    part(0,1.16,rear+.025,.128*f,.022,.012,s.accent,.65);
+    part(0,1.732,.181,.215,.032,.039,s.accent,.8);
+  }
   for (const gear of s.gear) emitGear(part, gear, s, f, half, armX, gait);
   return parts;
 }

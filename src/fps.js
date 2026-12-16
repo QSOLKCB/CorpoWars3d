@@ -3,6 +3,7 @@
 import {createGame, tick, startGame, walkable, nearestWalkable, findPath,
   selectAgents, orderMove, orderAttack, stopAgents, medkit, pulse, activatePanic,
   message, objectiveDuration, orderEscort, cycleMode} from './simulation.js';
+import {collectSupplies} from './street.js';
 import {createCampaign} from './campaign.js';
 import {currentObjectiveKey,objectiveKeys} from './objectives.js';
 import {clamp, forward, rayBox, boxAt} from './math.js';
@@ -70,7 +71,8 @@ export function shoot(g) {
   const a=activeAgent(g);
   if(g.paused||g.phase!=='active'||g.tactical||!a||a.hp<=0||a.cooldown>0||a.reload>0||a.ammo<1)return false;
   const origin=eyeOf(a),dir=forward(a.yaw,a.pitch),max=Math.max(a.range,16)*SCALE;
-  let nearest=traceCover(g,origin,dir,max),target=null,headshot=false;
+  const ground=dir[1]<0?-origin[1]/dir[1]:max;
+  let nearest=traceCover(g,origin,dir,Math.min(ground,max)),target=null,headshot=false;
   // Friends absorb the trace without taking damage; cover always wins equal ties.
   const agentCount=g.agents.length,guardCount=g.guards.length,total=agentCount+guardCount+(g.courier?.active&&g.courier.hp>0?1:0);
   for(let i=0;i<total;i++) {
@@ -84,12 +86,13 @@ export function shoot(g) {
   const point=origin.map((n,i)=>n+dir[i]*nearest);
   g.tracers.push({origin:[origin[0]+Math.cos(a.yaw)*.18,origin[1]-.17,origin[2]+Math.sin(a.yaw)*.18],point,life:.085});
   if(g.tracers.length>32)g.tracers.shift();
+  if(!target&&nearest<max)g.effects.push({type:'impact',point,life:.29,maxLife:.29});
   g.lastShot={target:target?.id??null,headshot,point};
   g.events.push({type:'shot',team:'agent',manual:true});
   if(target?.team==='guard') {
     const damage=Math.max(1,Math.round(a.damage*(headshot?2:1)*(1-target.armour)));
     target.hp=Math.max(0,target.hp-damage);g.hit=.16;
-    g.events.push({type:'hit',headshot});
+    g.events.push({type:'hit',headshot,kill:!target.hp});
     if(!target.hp){target.path=[];g.kills++;message(g,'Security unit neutralised.');}
   }
   return true;
@@ -125,6 +128,15 @@ export function command(g,kind,point=aimPoint(g)) {
   if(g.phase!=='active')return false;
   const ids=[...g.selected].filter(id=>g.agents[id]?.hp>0);
   if(!ids.length)return false;
+  if(kind==='rally'){
+    // Do not queue an invisible route for the directly controlled agent.
+    const recipients=ids.filter(id=>id!==g.controlled);
+    if(!recipients.length)return false;
+    const goal=g[currentObjectiveKey(g)];
+    if(!orderMove(g,goal.x,goal.y,new Set(recipients)))return false;
+    for(const id of recipients){g.follow.delete(id);g.agents[id].command='RALLY';}
+    message(g,'Squad moving to '+objective(g).label.toLowerCase()+'.','order');return true;
+  }
   if(kind==='heal')return medkit(g);
   if(kind==='emp')return pulse(g);
   if(kind==='panic')return activatePanic(g);
@@ -179,6 +191,7 @@ export function update(g,input={},dt=STEP) {
   // combat and objectives against the resulting current-tick movement.
   tick(g,dt,()=>{if(!g.tactical)moveDirect(g,input,dt);});
   if(g.phase!=='active')return;
+  collectSupplies(g);
   if(activeAgent(g).hp<=0){nextAgent(g);input={};}
   if(!g.tactical){
     g.ads=clamp(g.ads+((input.ads?1:0)-g.ads)*Math.min(1,dt*16),0,1);
