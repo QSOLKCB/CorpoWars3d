@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Original instanced renderer; QUICKSCOPER camera math and VANILLAJS/OPT's
 // retained-capacity upload pattern. CPU-expanded WebGL 1 fallback is retained too.
+import {viewModel,ring,supplies,trailMarkers,effects} from './field-view.js';
 import {perspective,view,multiply,transform,mix} from './math.js';
 import {buildCity,PALETTE} from './city.js';
 import {SCALE,COLORS,eyeOf,activeAgent} from './fps.js';
@@ -20,18 +21,7 @@ for(const [n,v] of [
   [[1,0,0],[[1,-1,1],[1,-1,-1],[1,1,-1],[1,1,1]]],
   [[-1,0,0],[[-1,-1,-1],[-1,-1,1],[-1,1,1],[-1,1,-1]]]
 ])for(const i of [0,1,2,0,2,3])CUBE.push(...v[i].map(x=>x/2),...n);
-const fragment=`precision mediump float;
-varying vec3 vColor;varying vec3 vWorld;varying vec3 vNormal;varying float vGlow;
-uniform vec3 eye;uniform float fog;uniform float clock;
-void main(){
- float sunlight=max(dot(normalize(vNormal),normalize(vec3(-.4,.8,.35))),0.);
- float distanceToEye=length(vWorld-eye);
- float headlamp=max(0.,1.-distanceToEye/16.)*.30;
- vec3 lit=vColor*(.53+sunlight*.48+headlamp);
- lit=mix(lit,vColor*1.15,clamp(vGlow,0.,1.));
- float mist=1.-exp(-distanceToEye*.009*fog);
- gl_FragColor=vec4(mix(lit,vec3(.055,.09,.12),min(.92,mist)),1.);
-}`;
+import {fragment,windows,grit,pavement} from './materials.js';
 const vertex=instanced=>`attribute vec3 position;attribute vec3 normal;
 ${instanced?'attribute vec3 iPosition;attribute vec3 iSize;attribute vec3 iColor;attribute vec3 iStyle;':'attribute vec3 color;attribute float glow;'}
 uniform mat4 vp;varying vec3 vColor;varying vec3 vWorld;varying vec3 vNormal;varying float vGlow;
@@ -90,11 +80,14 @@ export class Renderer {
     this.drawInstances=gl.drawArraysInstanced?((n)=>gl.drawArraysInstanced(gl.TRIANGLES,0,36,n)):ext?((n)=>ext.drawArraysInstancedANGLE(gl.TRIANGLES,0,36,n)):null;
     this.p=program(gl,vertex(this.instanced),fragment);gl.useProgram(this.p);
     this.attr=Object.fromEntries(['position','normal','iPosition','iSize','iColor','iStyle','color','glow'].map(n=>[n,gl.getAttribLocation(this.p,n)]));
-    this.uniform=Object.fromEntries(['vp','eye','fog','clock'].map(n=>[n,gl.getUniformLocation(this.p,n)]));
+    this.uniform=Object.fromEntries(['vp','eye','fog','citySize','road','glass','noiseMap'].map(n=>[n,gl.getUniformLocation(this.p,n)]));
     this.cube=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,this.cube);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(CUBE),gl.STATIC_DRAW);
     this.static=new Batch(gl,16384);this.dynamic=new Batch(gl,2048);this.weapon=new Batch(gl,128);
     this.stats={draws:0,instances:0,uploadBytes:0,staticUploads:0,instanced:this.instanced};
-    this.makeSigns();this.setWorld(world);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
+    this.surfaces={};
+    this.setSurface('glass',1,windows());
+    this.setSurface('noiseMap',2,grit());
+    this.makeSigns();this.setWorld(world);gl.enable(gl.DEPTH_TEST);gl.enable(gl.CULL_FACE);
   }
   attribute(name,size,stride,offset,divisor=0){
     const gl=this.gl,a=this.attr[name];if(a<0)return;gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,size,gl.FLOAT,false,stride,offset);this.divisor(a,divisor);
@@ -135,10 +128,22 @@ export class Renderer {
     }
     this.stats.draws++;this.stats.instances+=batch.count;
   }
+  setSurface(name,unit,source){
+    const gl=this.gl;
+    gl.useProgram(this.p);gl.activeTexture(gl.TEXTURE0+unit);
+    const texture=this.surfaces[name]??=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,texture);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_NEAREST);
+    gl.uniform1i(this.uniform[name],unit);gl.activeTexture(gl.TEXTURE0);
+  }
   setWorld(world){
     if(this.world===world)return;this.world=world;
     const city=buildCity(world);this.static.clear();
     for(const v of city.boxes)this.static.encoded(v);
+    this.setSurface('road',3,pavement(city));
+    this.gl.uniform1f(this.uniform.citySize,city.size);
     this.upload(this.static,true);this.setSigns(city.signs);
   }
   resize(quality){
@@ -160,7 +165,7 @@ export class Renderer {
     const moving=Math.abs(a.x-(a.prevX??a.x))+Math.abs(a.y-(a.prevY??a.y))>.001;
     const base=a.elevation||0,crouch=a.stance==='crouch'?.70:1;
     const far=eye&&Math.hypot(x-eye[0],z-eye[2])>CHARACTER_LOD_DISTANCE;
-    const until=this.flashUntil?.get(a.id),flash=!dead&&until!==undefined&&time<until&&until-time<=HIT_FLASH;
+    const until=this.flashUntil?.get(a.id),flash=!this.reduced&&!dead&&until!==undefined&&time<until&&until-time<=HIT_FLASH;
     const box=this.partEmitter||(this.partEmitter=(dx,y,dz,w,h,d,col,glow)=>{
       const p=this.pose;p.batch.box(p.x+dx*p.c+dz*p.s,p.base+y*p.crouch,p.z-dx*p.s+dz*p.c,w,h*p.crouch,d,col,glow,p.angle);
     });
@@ -170,8 +175,9 @@ export class Renderer {
     pose.gait=moving?Math.sin(time*12+a.id):0;pose.dead=dead;pose.lod=far?'low':'high';pose.flash=flash;pose.variant=actorVariant(key,a.id);
     emitCharacter(box,key,pose);
     if(dead)return;
-    // Ground ring: squad agents in their accent, the witness in gold.
-    if(a.team==='agent')batch.box(x,.025,z,.7,.025,.7,COLORS[a.id],.5,angle);
+    batch.box(x,.012,z,.57,.016,.41,[.022,.03,.05],0,angle);
+    // Short team marker at ground level.
+    if(a.team==='agent')batch.box(x,.029,z,.66,.015,.07,COLORS[a.id],.75,angle);
     else if(a.team==='courier')batch.box(x,.025,z,.7,.025,.7,SKINS.witness.accent,.6,angle);
     if(a.stun>0)batch.box(x,base+2.1*crouch,z,.35,.07,.35,[.35,.6,1],1,angle);
   }
@@ -181,20 +187,20 @@ export class Renderer {
     // Horizontal tracer body. Hit testing uses the exact three-dimensional ray.
     batch.box((a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2,width,width,length,color,1,Math.atan2(dx,dz));
   }
-  render(g,{alpha=1,menu=false,time=0,quality='high',reduced=false}={}){
+  render(g,{alpha=1,trail=null,menu=false,time=0,quality='high',reduced=false}={}){
     this.stats.draws=0;this.stats.instances=0;this.stats.uploadBytes=0;
     const gl=this.gl,a=activeAgent(g),aspect=this.resize(quality);let eye,yaw,pitch,fov;
-    if(menu){eye=[48,31,88];yaw=-.35;pitch=-.42;fov=65;}
+    if(menu){eye=[50,6,72];yaw=-.28;pitch=.19;fov=67;}
     else {
-      eye=eyeOf(a);eye[0]=mix(a.prevX,a.x,alpha)*SCALE;eye[2]=mix(a.prevY,a.y,alpha)*SCALE;
-      if(!reduced&&Math.abs(a.x-a.prevX)+Math.abs(a.y-a.prevY)>.0001)eye[1]+=Math.sin(g.time*12)*.025*(1-g.ads);
-      yaw=a.yaw;pitch=a.pitch+(reduced?0:g.recoil*.012);fov=mix(83,43,g.ads);
+      eye=eyeOf(a);
+      // Sway belongs to the foreground model. The camera follows the aim ray.
+      yaw=a.yaw;pitch=a.pitch;fov=mix(83,43,g.ads);
     }
     const vp=multiply(perspective(fov*Math.PI/180,aspect,.05,240),view(eye,yaw,pitch));this.lastVP=vp;
     gl.clearColor(.055,.09,.12,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(this.p);
     gl.uniformMatrix4fv(this.uniform.vp,false,vp);gl.uniform3fv(this.uniform.eye,eye);gl.uniform1f(this.uniform.fog,1);
-    gl.uniform1f(this.uniform.clock,time);this.draw(this.static);
-    const batch=this.dynamic.clear();this.trackHits(g);
+    this.draw(this.static);
+    const batch=this.dynamic.clear();this.reduced=reduced;this.trackHits(g);
     for(const u of g.agents)if(menu||u.id!==g.viewId)this.unit(batch,u,g.time,alpha,eye);
     for(const u of g.guards)if(menu||u.id!==g.viewId)this.unit(batch,u,g.time,alpha,eye);
     if(g.courier?.active)this.unit(batch,g.courier,g.time,alpha,eye);
@@ -206,12 +212,17 @@ export class Renderer {
         batch.box(p.x*SCALE,.6,p.y*SCALE,.65,1.2,.55,[.13,.20,.23]);
         batch.box(p.x*SCALE,1.1,p.y*SCALE-.29,.5,.32,.03,c,1);
       }else{
-        batch.box(p.x*SCALE,.03,p.y*SCALE,3.4,.035,3.4,c,.7);
-        for(const dx of [-1.5,1.5])batch.box(p.x*SCALE+dx,.7,p.y*SCALE,.12,1.4,.12,c,1);
+        ring(batch,p.x*SCALE,p.y*SCALE,3*SCALE,c,48);
+        ring(batch,p.x*SCALE,p.y*SCALE,1.65,c);
       }
+      if(key!==current)continue;
+      if(key!=='exit')ring(batch,p.x*SCALE,p.y*SCALE,1.7*SCALE,c);
       const bob=reduced?0:Math.sin(time*2+i)*.1;
-      batch.box(p.x*SCALE,2.6+bob,p.y*SCALE,.16,.16,.16,c,1,time*.6);
+      batch.box(p.x*SCALE,2.6+bob,p.y*SCALE,.16,.16,.16,c,1,reduced?0:time*.6);
     }
+    supplies(batch,g,()=>true);
+    trailMarkers(batch,trail,()=>true);
+    if(!reduced)effects(batch,g);
     for(const t of g.tracers)this.beam(batch,t.origin,t.point,.017,PALETTE.gold);
     for(const e of g.effects)if(e.type==='shot')this.beam(batch,[e.x*SCALE,1.35,e.y*SCALE],[e.tx*SCALE,1.30,e.ty*SCALE],.018,e.team==='agent'?PALETTE.teal:PALETTE.red);
     for(const e of g.effects)if(e.type==='order')batch.box(e.x*SCALE,.04,e.y*SCALE,.5,.04,.5,PALETTE.gold,1);
@@ -219,15 +230,8 @@ export class Renderer {
     if(!menu&&!g.tactical){
       gl.useProgram(this.p);gl.clear(gl.DEPTH_BUFFER_BIT);gl.uniform1f(this.uniform.fog,0);
       gl.uniform3fv(this.uniform.eye,[0,0,0]);gl.uniformMatrix4fv(this.uniform.vp,false,perspective(65*Math.PI/180,aspect,.03,10));
-      const w=this.weapon.clear(),ads=g.ads,x=mix(.26,0,ads),reload=a.reload>0?Math.sin((1-a.reload/a.reloadTime)*Math.PI):0;
-      const y=-.23-reload*.3,z=-.49+g.recoil*.055,c=COLORS[a.id],steel=[.10,.14,.16];
-      w.box(x,y,z,.12,.12,.49,steel);w.box(x,y-.07,z+.17,.11,.23,.13,[.13,.19,.20]);
-      w.box(x,y-.11,z-.02,.075,.22,.11,steel);w.box(x,y,z-.40,.045,.045,.42,steel);
-      w.box(x,y+.09,z-.05,.075,.07,.19,steel);w.box(x,y+.135,z-.12,.055,.016,.016,c,1);
-      w.box(x,y+.135,z+.03,.07,.016,.016,c,1);w.box(x+.064,y,z,.009,.045,.15,c,.7);
-      w.box(x+.035,y-.10,z+.2,.11,.1,.16,[.21,.27,.28]);w.box(x-.04,y-.09,z-.17,.1,.09,.14,[.21,.27,.28]);
-      w.box(x+.12,y-.21,z+.29,.18,.16,.35,[.11,.16,.19]);
-      if(g.recoil>.7&&!reduced)w.box(x,y,z-.64,.11*g.recoil,.11*g.recoil,.15,PALETTE.gold,1);
+      const w=this.weapon.clear();
+      viewModel(w,a,g,reduced,aspect);
       this.upload(w);this.draw(w);
     }
     gl.useProgram(this.p);
@@ -243,8 +247,12 @@ export class Renderer {
     const canvas=document.createElement('canvas');canvas.width=512;canvas.height=1024;const ctx=canvas.getContext('2d');
     const names=['QSOL // IMC','DEBT IS FOREVER','CORPOWARS','WE OWN TOMORROW','MERIDIAN CREDIT','NULL & VOID','OBEY. CONSUME.','NO SHAREHOLDERS'];
     names.forEach((name,i)=>{
-      ctx.fillStyle=i%2?'#1c292b':'#342920';ctx.fillRect(0,i*128,512,128);ctx.fillStyle=i%2?'#75d6c7':'#f0b55e';
-      ctx.font='bold 35px monospace';ctx.textAlign='center';ctx.fillText(name,256,i*128+65);ctx.font='13px monospace';ctx.fillText('YOUR FUTURE IS OUR BUSINESS',256,i*128+99);
+      const accent=['#64f6f9','#ff527e','#ffe988','#c98bff','#6affd7','#ffa967','#ff6080','#7cceff'][i];
+      ctx.fillStyle='#060d1c';ctx.fillRect(0,i*128,512,128);
+      ctx.fillStyle=accent;ctx.fillRect(0,i*128+5,512,4);ctx.fillRect(0,i*128+119,512,4);
+      for(let j=0;j<8;j++)ctx.fillRect(16+j*9,i*128+84,5,15);
+      ctx.shadowColor=accent;ctx.shadowBlur=13;
+      ctx.font='bold 35px monospace';ctx.textAlign='center';ctx.fillText(name,256,i*128+65);ctx.shadowBlur=0;ctx.font='bold 15px monospace';ctx.fillText('YOUR FUTURE IS OUR BUSINESS',256,i*128+99);
     });
     this.texture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,this.texture);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);

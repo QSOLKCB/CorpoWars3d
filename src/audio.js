@@ -50,12 +50,22 @@ export class Sound {
     if(music)this.musicVoices.add(o);
     o.onended=()=>{this.musicVoices.delete(o);o.disconnect();g.disconnect();};
   }
-  burst(duration,volume,cutoff,delay=0){
+  burst(duration,volume,cutoff,delay=0,space=null){
     const c=this.context;if(!c||c.state!=='running'||this.muted)return;
     const t=c.currentTime+delay,n=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain();
     n.buffer=this.noise;f.type='lowpass';f.frequency.value=cutoff;
     g.gain.setValueAtTime(volume,t);g.gain.exponentialRampToValueAtTime(0.001,t+duration);
-    n.connect(f);f.connect(g);g.connect(this.master);n.start(t);n.stop(t+duration);n.onended=()=>{n.disconnect();f.disconnect();g.disconnect();};
+    n.connect(f);f.connect(g);
+    const pan=space&&c.createStereoPanner?.();
+    if(pan){pan.pan.value=space.pan;g.connect(pan);pan.connect(this.master);}
+    else g.connect(this.master);
+    n.start(t);n.stop(t+duration);
+    n.onended=()=>{n.disconnect();f.disconnect();g.disconnect();pan?.disconnect();};
+  }
+  contact(team,space){
+    const friendly=team==='agent';
+    this.burst(.14,.36*space.gain,friendly?2900:1450,0,space);
+    this.burst(.22,.19*space.gain,610,.038,space);
   }
   play(type){
     if(type==='shot'){this.burst(0.22,0.7,4500);this.tone(130,0.24,'triangle',0.6,0,38);this.burst(0.1,0.12,1800,0.14);this.burst(0.07,0.15,6000,0.36);this.tone(180,0.07,'square',0.04,0.6,90);}
@@ -67,6 +77,8 @@ export class Sound {
     if(type==='loaded'){this.burst(0.07,0.2,4000);this.tone(220,0.05,'square',0.04);}
     if(type==='damage'){this.burst(0.14,0.2,600);this.tone(80,0.15,'triangle',0.2,0,30);}
     if(type==='enemyShot'){this.burst(0.06,0.07,1600);}
+    if(type==='step'){this.burst(.12,.115,820);this.burst(.08,.043,3600,.04);}
+    if(type==='emp'){this.tone(1050,.44,'triangle',.16,0,46);this.burst(.32,.2,2400);}
     if(type==='start'){[330,440,660].forEach((f,i)=>this.tone(f,0.12,'triangle',0.1,i*0.1));}
     if(type==='end'){[660,550,440,330].forEach((f,i)=>this.tone(f,0.24,'sine',0.12,i*0.12));}
   }

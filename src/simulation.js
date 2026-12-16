@@ -303,9 +303,9 @@ function formationMove(game,x,y,ids) {
   }
   return issued;
 }
-export function orderMove(game, x, y) {
+export function orderMove(game, x, y, recipients=game.selected) {
   if (game.phase !== 'active' || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-  const issued=formationMove(game,x,y,game.selected);
+  const issued=formationMove(game,x,y,recipients);
   if(issued)game.escortFollowing=false;
   if (issued) { game.effects.push({ type: 'order', x, y, life: 1, maxLife: 1 }); game.events.push({ type: 'order' }); }
   return issued;
@@ -458,7 +458,7 @@ function fire(game, unit, target) {
   target.hp = Math.max(0, target.hp - Math.max(1, Math.round(unit.damage*(1-(target.armour||0)))));
   game.alert = Math.max(game.alert, 10);
   game.effects.push({ type: 'shot', x: unit.x, y: unit.y, tx: target.x, ty: target.y, life: .13, maxLife: .13, team: unit.team, weapon: unit.weapon });
-  game.events.push({ type: 'shot', team: unit.team });
+  game.events.push({ type: 'shot', team: unit.team, x:unit.x, y:unit.y, target:target.id });
   if (target.hp <= 0) {
     target.path = [];
     if (target.team === 'guard') { game.kills++; message(game, 'Security unit neutralised.'); }

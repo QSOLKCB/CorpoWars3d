@@ -7,10 +7,11 @@ import {visibleGuard,lineOfSight} from './simulation.js';
 import {createOperation,activeAgent,switchAgent,nextAgent,setTactical,selectSquad,command,objective,update,look,reload,SCALE,STEP,COLORS} from './fps.js';
 import {Renderer} from './renderer.js';
 import {Sound} from './audio.js';
+import {deployStreet,StreetRoute,turnPoint,relativeAngle,placement} from './street.js';
 import {Devices} from './devices.js';
 const nodes=new Map(),$=id=>nodes.get(id)||(nodes.set(id,document.getElementById(id)),nodes.get(id)),canvas=$('viewport');
 const SAVE='corpowars3d-campaign-v1',OPTIONS='corpowars3d-settings-v1';
-const defaults={touchControls:'auto',controllerSensitivity:1,touchSensitivity:1,deadzone:.16,quality:matchMedia('(pointer: coarse)').matches?'balanced':'high',sensitivity:1,invert:false,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,keyboard:false,volume:.45,musicVolume:.15};
+const defaults={guidance:true,touchControls:'auto',controllerSensitivity:1,touchSensitivity:1,deadzone:.16,quality:matchMedia('(pointer: coarse)').matches?'balanced':'high',sensitivity:1,invert:false,reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,keyboard:false,volume:.45,musicVolume:.15};
 function read(key){try{return localStorage.getItem(key);}catch{return null;}}
 function write(key,value){try{localStorage.setItem(key,value);return true;}catch{return false;}}
 const campaign=decodeCampaign(read(SAVE))||createCampaign(),settings={...defaults};
@@ -28,7 +29,8 @@ try{
 let mission=campaign.mission,g=createOperation(campaign,mission),playing=false,renderer=null;
 const sound=new Sound(),clock=new FixedClock({step:STEP,maxFrame:.1,maxSteps:6});
 const held=new Set();let fire=false,ads=false,lastTime=null,uiTime=0,frames=0,fps=0,fpsTime=0,hadLock=false,keyboardFallback=false,settled=false,lastHp=120;
-let background=null,mapWorld=null,lastMapPoint=null,devices=null,multipleSelection=false,mapAttack=false,pendingFire=false,pendingJump=false,captureClick=false;
+let threat=null,footfall=0,lastMenu=null,background=null,mapWorld=null,lastMapPoint=null,devices=null,multipleSelection=false,mapAttack=false,pendingFire=false,pendingJump=false,captureClick=false;
+const guide=new StreetRoute();
 const agentButtons=[],agentUI=[],worldLabels=[];
 function saveCampaign(){const ok=write(SAVE,JSON.stringify(campaign));$('saveStatus').textContent=ok?'PROGRESS SAVED ON THIS BROWSER.':'SESSION ONLY / browser storage is unavailable.';}
 function clearInput(){held.clear();fire=false;ads=false;pendingFire=false;pendingJump=false;devices?.clear();}
@@ -48,9 +50,9 @@ function setPaused(value){
   else if(!g.tactical)requestControl();
   renderHUD();
 }
-function requestControl(){
+function requestControl(fromClick=false){
   if(!devices?.pointer||settings.keyboard||keyboardFallback||g.tactical||!playing||g.paused||document.pointerLockElement===canvas)return;
-  captureClick=true;
+  captureClick=fromClick;
   try{
     const p=canvas.requestPointerLock?.();
     if(p?.catch)p.catch(()=>{keyboardFallback=true;hadLock=false;});
@@ -61,17 +63,18 @@ function tactical(value=!g.tactical){
   if(!playing||g.phase!=='active')return;
   clearInput();setTactical(g,value);$('tactical').hidden=!value;document.body.classList.toggle('tactical-mode',value);
   syncPauseUI();
-  if(value){lastMapPoint={x:activeAgent(g).x,y:activeAgent(g).y};devices.cursor={...lastMapPoint};}
+  if(value){threat=null;$('incoming').hidden=true;lastMapPoint={x:activeAgent(g).x,y:activeAgent(g).y};devices.cursor={...lastMapPoint};}
   if(value)document.exitPointerLock?.();else if(!g.paused)requestControl();
   renderHUD();
 }
 function switchTo(id){
   if(!switchAgent(g,id))return;
+  threat=null;
   clearInput();if(g.tactical)tactical(false);lastHp=activeAgent(g).hp;sound.play('scope');renderHUD();
 }
 function startMission(){
   campaign.mission=mission;saveCampaign();g=createOperation(campaign,mission);
-  for(const a of g.agents)a.yaw=1.35;
+  deployStreet(g);threat=null;footfall=0;
   renderer.setWorld(g.world);mapWorld=null;settled=false;playing=true;lastHp=activeAgent(g).hp;
   $('menu').hidden=true;$('hud').hidden=false;$('pause').hidden=true;$('tactical').hidden=true;
   document.body.classList.remove('tactical-mode');clock.reset();clock.setPaused(false);clearInput();hadLock=false;
@@ -134,7 +137,7 @@ function issue(kind,point){
 function execute(kind){
   if(!playing)return;
   const point=g.tactical?(lastMapPoint||objective(g).point):undefined;
-  const ok=issue(kind,point);if(ok)sound.play(kind==='heal'?'loaded':kind==='emp'?'collateral':'scope');renderHUD();
+  const ok=issue(kind,point);if(ok)sound.play(kind==='heal'?'loaded':kind==='emp'?'emp':'scope');renderHUD();
 }
 function makeSquad(){
   for(const a of g.agents){
@@ -163,7 +166,8 @@ function renderHUD(){
   }
   $('weaponName').textContent=WEAPONS[a.weapon].name.toUpperCase();$('ammo').textContent=String(a.ammo).padStart(2,'0');$('magazine').textContent='/ '+a.magazine;
   $('weaponState').textContent=a.reload>0?'RELOADING '+a.reload.toFixed(1)+'s':a.stance==='crouch'?'CROUCHED / '+a.name:'DIRECT LINK / '+a.name;
-  $('status').textContent=g.paused?(g.tactical?'TACTICAL UPLINK / PAUSED':'UPLINK PAUSED'):g.lockdownRemaining!==null?'LOCKDOWN / '+Math.ceil(g.lockdownRemaining)+'s':g.tactical?'TACTICAL UPLINK / LIVE':settings.keyboard||keyboardFallback?'KEYBOARD AIM ACTIVE':g.alert>0?'SECURITY ALERT':'UPLINK STABLE';
+  $('status').classList.toggle('alert',g.alert>0||g.lockdownRemaining!==null);
+  $('status').textContent=g.paused?(g.tactical?'TACTICAL UPLINK / PAUSED':'UPLINK PAUSED'):g.lockdownRemaining!==null?'LOCKDOWN / '+Math.ceil(g.lockdownRemaining)+'s':g.tactical?'TACTICAL UPLINK / LIVE':g.alert>0?'SECURITY ALERT':settings.keyboard||keyboardFallback?'KEYBOARD AIM ACTIVE':'UPLINK STABLE';
   $('stats').textContent=`${fps} FPS / ${renderer.software?'SOFTWARE':renderer.instanced?'INSTANCED':'WEBGL COMPATIBILITY'} / ${Math.floor(g.time/60)}:${String(Math.floor(g.time%60)).padStart(2,'0')}`;
   for(const b of document.querySelectorAll('[data-command]')){
     const kind=b.dataset.command;
@@ -176,22 +180,37 @@ function renderHUD(){
   const signature=g.log.map(e=>e.time+e.text).join('|');
   if($('log').dataset.signature!==signature){$('log').dataset.signature=signature;$('log').replaceChildren();for(const l of g.log.slice(0,3)){const p=document.createElement('p');p.textContent=l.text;$('log').append(p);}}
   const d=Math.hypot(a.x-o.point.x,a.y-o.point.y)*SCALE;
-  $('aimInfo').textContent=g.ads?`${a.name} / ADS / ${Math.round(d)}m TO OBJECTIVE`:d<4.25?'STAND STILL TO OPERATE TERMINAL / AUTOMATIC':'';
+  const close=d<4.25&&lineOfSight(g.world,a,o.point);
+  const ready=g.agents.filter(u=>u.hp>0&&Math.hypot(u.x-g.exit.x,u.y-g.exit.y)<=3).length;
+  const escort=g.courier?.active&&Math.hypot(g.courier.x-g.exit.x,g.courier.y-g.exit.y)>3;
+  $('aimInfo').textContent=o.key==='exit'?(escort?'ESCORT THE WITNESS / E':ready+' / '+living+' AT EXTRACTION'):
+    g.holdContested?'CONTESTED / CLEAR THE ZONE':close?(a.directMoving?'STOP TO CONNECT':'LINKING  '+Math.floor(o.fraction*100)+'%'):'';
+  const next=settings.guidance&&turnPoint(g,guide.path(g));
+  $('direction').hidden=!next||g.tactical;
+  if(next){
+    $('turn').style.transform='rotate('+relativeAngle(a,next)+'rad)';
+    $('range').textContent=objectiveLabel(g,o.key)+'  /  '+Math.round(d)+' m';
+  }
+  $('rally').disabled=![...g.selected].some(id=>id!==g.controlled&&g.agents[id].hp>0);
+  $('log').hidden=g.time-(g.log[0]?.time??0)>6;
 }
 function labels(){
   if(!playing||g.tactical)return;
   const a=activeAgent(g),goal=objective(g);
   for(let i=0;i<5;i++){
     const u=i===4?goal.point:g.agents[i],label=worldLabels[i];
-    const visible=i===4||i!==g.viewId&&u.hp>0&&lineOfSight(g.world,a,u);
+    const visible=(i===4||i!==g.viewId&&u.hp>0)&&lineOfSight(g.world,a,u);
     const point=visible?renderer.project([u.x*SCALE,i===4?3.1:2.2+(u.elevation||0),u.y*SCALE]):null;
     label.hidden=!point;if(!point)continue;label.style.left=point[0]+'px';label.style.top=point[1]+'px';
     const text=i===4?objectiveLabel(g,goal.key):u.name;
     if(label.textContent!==text)label.textContent=text;
   }
   $('hitMarker').hidden=g.hit<=0;
-  if(a.hp<lastHp)$('damage').style.boxShadow='inset 0 0 130px #d3483466';else $('damage').style.boxShadow='inset 0 0 130px #c2393000';lastHp=a.hp;
-  $('reticle').style.opacity=g.ads?'.65':'1';
+  const incoming=threat&&threat.target===a.id&&threat.until>g.time;
+  $('incoming').hidden=!incoming;
+  if(incoming)$('incoming').style.transform='rotate('+relativeAngle(a,threat)+'rad)';
+  if(!settings.reduced&&a.hp<lastHp)$('damage').style.boxShadow='inset 0 0 130px #d3483466';else $('damage').style.boxShadow='inset 0 0 130px #c2393000';lastHp=a.hp;
+  $('reticle').style.opacity=g.ads?'.95':'1';
 }
 function mapBase(){
   if(mapWorld===g.world)return;mapWorld=g.world;background=document.createElement('canvas');background.width=760;background.height=760;
@@ -213,6 +232,20 @@ function drawMap(canvas,large=false){
     c.strokeStyle=mapAttack?'#f17e68':'#ecb66d';c.lineWidth=2;c.beginPath();c.arc(x,y,13,0,Math.PI*2);c.moveTo(x-19,y);c.lineTo(x+19,y);c.moveTo(x,y-19);c.lineTo(x,y+19);c.stroke();
   }
   const current=objective(g);
+  if(settings.guidance){
+    const pilot=activeAgent(g);
+    c.strokeStyle='#ffcf72';c.lineWidth=large?3:5;c.setLineDash([9,6]);
+    c.beginPath();c.moveTo(pad+pilot.x*s,pad+pilot.y*s);
+    for(const p of guide.path(g))c.lineTo(pad+p.x*s,pad+p.y*s);
+    c.stroke();c.setLineDash([]);
+  }
+  for(const p of g.supplies??[]){
+    if(p.taken)continue;
+    const x=pad+p.x*s,y=pad+p.y*s;
+    c.fillStyle=p.kind==='patch'?'#6cffb7':'#98acff';
+    c.fillRect(x-9,y-3,18,6);c.fillRect(x-3,y-9,6,18);
+    if(large){c.font='bold 12px monospace';c.fillText(p.kind.toUpperCase(),x+12,y+4);}
+  }
   for(const key of objectiveKeys(g)){
     const p=g[key],x=pad+p.x*s,y=pad+p.y*s,highlight=key===current.key;
     c.fillStyle=p.done?'#75d6c7':highlight?'#ecb66d':'#7d8e93';c.beginPath();c.moveTo(x,y-8);c.lineTo(x+8,y);c.lineTo(x,y+8);c.lineTo(x-8,y);c.closePath();c.fill();
@@ -270,7 +303,7 @@ document.addEventListener('keydown',e=>{
   const code=e.code;
   if(code==='Escape'){if(!e.repeat&&g.phase==='active')setPaused(!g.paused);return;}
   if(code==='KeyP'&&!e.repeat){setPaused(!g.paused);return;}
-  const commands={KeyF:'follow',KeyG:'move',KeyH:'hold',KeyV:'fire',KeyX:'emp',KeyC:'heal',KeyZ:'panic',KeyE:'escort',KeyB:'mode'};
+  const commands={KeyT:'rally',KeyF:'follow',KeyG:'move',KeyH:'hold',KeyV:'fire',KeyX:'emp',KeyC:'heal',KeyZ:'panic',KeyE:'escort',KeyB:'mode'};
   if(g.paused){
     if(!g.tactical)return;
     // Planning controls stay live; movement, aiming and trigger input never enter
@@ -292,7 +325,7 @@ document.addEventListener('keydown',e=>{
 });
 document.addEventListener('keyup',e=>held.delete(e.code));
 function buttons(e){if(playing&&!g.paused&&!g.tactical){if(!(e.buttons&1))captureClick=false;const down=Boolean(e.buttons&1)&&!captureClick;if(down&&!fire)pendingFire=true;fire=down;ads=Boolean(e.buttons&2);}}
-canvas.addEventListener('mousedown',e=>{if(!playing||g.paused||g.tactical)return;e.preventDefault();if(devices.pointer&&!settings.keyboard&&!keyboardFallback&&document.pointerLockElement!==canvas){requestControl();return;}buttons(e);});
+canvas.addEventListener('mousedown',e=>{if(!playing||g.paused||g.tactical)return;e.preventDefault();if(devices.pointer&&!settings.keyboard&&!keyboardFallback&&document.pointerLockElement!==canvas){requestControl(true);return;}buttons(e);});
 document.addEventListener('mouseup',buttons);canvas.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('mousemove',e=>{
   if(document.pointerLockElement===canvas&&playing&&!g.paused&&!g.tactical){buttons(e);look(g,e.movementX,e.movementY,.0022*settings.sensitivity,settings.invert);}
@@ -317,6 +350,11 @@ function simulation(dt){
     jump:pendingJump||device.jump,ads:ads||device.ads,fire:fire||held.has('Space')||pendingFire||device.fire},dt);
   pendingJump=false;pendingFire=false;
   if(g.viewId!==viewed){clearInput();lastHp=activeAgent(g).hp;}
+  const a=activeAgent(g);
+  if(!g.tactical&&a.directMoving&&!a.elevation&&a.stance!=='crouch'){
+    footfall+=Math.hypot(a.x-a.prevX,a.y-a.prevY)*SCALE;
+    if(footfall>1.95){footfall-=1.95;sound.play('step');}
+  }
   if(g.phase!=='active')complete();
 }
 function frame(now){
@@ -325,10 +363,22 @@ function frame(now){
   let alpha=1;
   if(playing&&!g.paused){alpha=clock.advance(delta,simulation).alpha;}
   // Tactical mode displays the same city beneath its command interface.
-  renderer.render(g,{alpha,menu:!playing,time:now/1000,quality:settings.quality,reduced:settings.reduced});
+  // Keep the static HQ image while still polling input.
+  const menuKey=playing?null:[canvas.clientWidth,canvas.clientHeight,devicePixelRatio,settings.quality].join('/');
+  if(playing||menuKey!==lastMenu)renderer.render(g,{alpha,trail:playing&&settings.guidance&&!g.tactical?guide.path(g):null,menu:!playing,time:playing?g.time:now/1000,quality:settings.quality,reduced:settings.reduced});
+  lastMenu=menuKey;
   if(playing){
     for(const e of g.events.splice(0)){
-      if(e.type==='shot')sound.play(e.manual?'shot':'enemyShot');else if(e.type==='hit')sound.play('hit');
+      if(e.type==='shot'){
+        if(e.manual)sound.play('shot');
+        else{
+          sound.contact(e.team,placement(activeAgent(g),e));
+          if(e.target===g.viewId&&!g.tactical){
+            threat={...e,until:g.time+.72};sound.play('damage');
+          }
+        }
+      }else if(e.type==='hit')sound.play(e.kill?'kill':'hit');
+      else if(e.type==='objective'||e.type==='supply')sound.play('collateral');
     }
     sound.music(!g.paused&&g.phase==='active',g.alert>0?1:0);labels();
     uiTime+=delta;fpsTime+=delta;frames++;

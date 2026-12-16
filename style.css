@@ -59,3 +59,39 @@ body.touch-mode .tactical-heading #tacticalFeed{display:block;font-size:9px;marg
 body.touch-mode .tactical-heading{justify-content:space-between}
 body.touch-mode.tactical-mode .weapon-readout{display:none}
 .device-hint{position:absolute;top:125px;left:50%;transform:translateX(-50%);background:#111c23e8;border:1px solid var(--gold);padding:10px;font:10px var(--mono);color:var(--gold)}
+
+/* Night Shift */
+:root{--mint:#73f4e0;--gold:#ffc468;--panel:#101928;--line:#364252;--muted:#afc3ca}
+.menu{background:linear-gradient(90deg,#040a16e0,#080f1b55 47%,#08102188)}
+.briefing{background:#0a1421f2;border-top:2px solid var(--mint)}
+.title-block h1{text-shadow:0 5px 30px #000a}
+.mission-button:disabled{opacity:.62}
+#direction{position:absolute;top:88px;left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;background:#060f1fd6;color:var(--gold);padding:6px 12px;font:700 11px var(--mono);letter-spacing:.08em}
+#turn{width:13px;height:15px;clip-path:polygon(50% 0,100% 100%,50% 72%,0 100%);background:currentColor}
+#incoming{position:absolute;left:50%;top:50%;width:126px;height:126px;margin:-63px;border-radius:50%;background:conic-gradient(#ff6349,transparent 45deg,transparent 315deg,#ff6349);mask:radial-gradient(closest-side,transparent 85%,#000 87%)}
+#hud{background:radial-gradient(ellipse at center,transparent 55%,#03071c38)}
+.hud-top{background:linear-gradient(#050b1cef,#040b1a88 60%,transparent)}
+.log p{background:#071121df}
+.aim-info,.world-label{font-size:11px;font-weight:bold;background:#07121fed}
+.aim-info:not(:empty){padding:5px 9px}
+.objective strong{font-weight:bold;text-shadow:0 2px 5px #030912}
+.agent{background:#0b1422ed}
+.command-bar button{background:#0b1422ed}
+#rally{color:var(--gold)}
+@media(min-width:761px){
+  body:not(.touch-mode):not(.tactical-mode) .mini-map{position:fixed;right:22px;top:122px;width:clamp(134px,12vw,185px);padding:6px;background:#07121ed9}
+  body:not(.touch-mode) .mini-map canvas{width:100%;height:auto}
+  body:not(.touch-mode) .weapon-readout{margin-left:auto;padding:10px 14px;background:#06101cd9;border-right:3px solid var(--mint)}
+  body:not(.touch-mode) .weapon-readout strong{font-weight:800}
+  body:not(.touch-mode) .command-bar button{font-size:9px;padding:8px}
+  body:not(.touch-mode):not(.tactical-mode) .squad-side{max-width:min(68vw,765px)}
+  body:not(.touch-mode) .agent-bottom{font-size:9px}
+}
+@media(max-height:640px){#direction{top:72px;font-size:9px}}
+body.touch-mode #direction{top:122px;padding:3px 6px;font-size:9px}
+@media(max-width:760px){#direction{top:80px;font-size:9px}}
+#status.alert{color:#ff917d;font-weight:bold}
+body:not(.touch-mode) .pause-button{top:74px}
+body:not(.touch-mode) .squad-heading{text-shadow:0 1px 3px #000;background:#07121cb5;padding:4px 6px}
+body:not(.touch-mode):not(.tactical-mode) .command-bar button:disabled{display:none}
+@media(min-width:761px) and (max-height:540px){body:not(.touch-mode):not(.tactical-mode) .mini-map{top:107px;width:120px}}
